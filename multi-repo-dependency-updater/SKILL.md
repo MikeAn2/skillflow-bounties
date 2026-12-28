@@ -1,34 +1,34 @@
 ---
 name: multi-repo-dependency-updater
-description: Plan and apply a pinned public npm dependency update across multiple independent projects. Use when a user wants a reviewable, per-repository change to package.json and package-lock.json, including peer-conflict checks and repeat runs.
+description: Compare dependency releases across independent repositories and apply only reviewed updates. Use for a direct npm version in package.json and package-lock.json or an active Python pin in requirements.txt, including shared-version decisions, conflicts and repeat runs.
 ---
 
 # Multi-repo dependency updater
 
 ## Overview
 
-Use this Manus skill to move one direct npm dependency to an explicit stable release across a list of project roots. Each repository gets its own plan. A failed peer check in one project leaves the others available for review.
+Use this Manus skill when a release must work across several checkouts. Keep one decision per project. A batch may contain both a safe change and an incompatible dependency tree.
 
 ## Instructions
 
-1. Establish the exact package, version and project roots from the request. Ask for missing targets. Never infer authorization to change adjacent checkouts. Read the project’s contribution instructions before editing.
-2. Locate `scripts/update.py` relative to this file. Pass each directory as one argument. Run a plan first. It reads npm's cache by default. Add `--online` only when allowed to contact the public npm registry. Use `--allow-major` only for an explicitly requested major release.
-3. Show the user the current and proposed versions, any additions or removals in `lock_changes`, and all blocked or skipped projects. The review ID binds the project path and before/after bytes. It does not grant permission. Keep the output local unless the user requests sharing.
-4. For each change the user authorized, pass its full `review_id` using `--apply`. Repeat the flag for multiple approvals. Keep the same inputs and flags. If a receipt no longer matches, present the fresh plan before applying it. Do not weaken peer resolution to get a green result.
-5. Check the diff and re-run the plan. Expect `unchanged` on updated projects. Run the project's normal tests only if appropriate and authorized. Report any remaining conflicts, failed checks or untested behavior. This helper does not commit, push or publish.
+1. Confirm the ecosystem, dependency, exact candidate versions and allowed project roots. Read the local contribution instructions. Keep npm and Python in separate runs. Do not infer permission to update adjacent projects.
+2. Locate the scripts relative to this file. Quote each project path. Plan without `--apply` first. Use `--allow-major` only for an explicitly requested major change.
+   - For npm, pass a single `name@version` to `scripts/update.py`. It uses the local npm cache. Add `--online` only with permission to query the public registry.
+   - For Python, pass a distribution name to `scripts/python_update.py` with a trusted local `--wheelhouse` and one or more `--candidate` values. Use the intended deployment interpreter. If wheels are missing, report the gap before fetching anything.
+3. Show the user which projects can change, which would stay unchanged, which were skipped and what blocked the others. Include additions, removals and indirect version changes from `lock_changes` or `resolved_changes`. For Python, `highest_common` only compares supplied releases under the current interpreter. A null result means there is no verified common choice. Do not silently substitute an older release.
+4. A review ID identifies a proposal. Obtain permission for the selected version and repositories before writing. Pass the full `--apply` ID once per approved project. For Python, retain only the chosen candidate. Keep all other inputs fixed. If an approval is stale or a resolver fails, inspect the new plan. Never loosen constraints to force a pass.
+5. Read the result even on a nonzero exit. Check each selected diff and re-plan. Expect `unchanged` on updated projects. Report any partial success or manual recovery instructions. Keep reports local unless sharing is requested. These commands do not run project tests, commit or push.
 
 ## Examples
 
-Assume `updater` points to the bundled Python script.
+Run from the skill directory. The last command demonstrates a selective Python update after the API proposal is approved.
 
 ```sh
-python3 "$updater" ms@2.1.3 ./api "./web app"
-python3 "$updater" react@19.0.0 ./client ./legacy --allow-major
-python3 "$updater" ms@2.1.3 ./api "./web app" --apply "$reviewed_id"
+python3 scripts/update.py ms@2.1.3 ./api "./web app"
+python3 scripts/python_update.py trail-map ./api ./worker --wheelhouse ./wheels --candidate 1.9.1 --candidate 1.10.0
+python3 scripts/python_update.py trail-map ./api ./worker --wheelhouse ./wheels --candidate 1.9.1 --apply "$api_review_id"
 ```
-
-The first command previews a patch. The second checks a major change and surfaces peer conflicts. The third applies one reviewed change. Run the first command again to verify the updated project.
 
 ## Scope
 
-Requires a Unix shell, Python 3.9+, Node.js and npm with lockfile version 3. Supports exact, caret and tilde specifications in production and development dependencies. See [the README](README.md) for setup, status codes, safety limitations and runnable tests.
+Use npm 10 or 11 with a v3 lockfile and Python 3.9+, or use Python 3.11+ with pip and packaging for Python pins. Python mode preserves source constraints and edits only the matching version in `requirements.txt`. Read [the README](README.md) for the offline demo, supported inputs, limitations and recovery behavior.
