@@ -7,9 +7,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-skill = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(skill / "tests"))
-from python_demo import wheel  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from python_demo import SCRIPT, wheel
 
 if not __debug__:
     raise SystemExit("Use a Python interpreter without -O")
@@ -75,7 +74,7 @@ def trial(base):
                 sys.executable,
                 "-I",
                 "-B",
-                str(skill / "scripts" / "python_update.py"),
+                str(SCRIPT),
                 "api_core",
                 *roots,
                 "--wheelhouse",
@@ -85,6 +84,7 @@ def trial(base):
             text=True,
             capture_output=True,
             timeout=240,
+            check=False,
         )
         assert result.returncode == expect, (result.returncode, result.stderr, result.stdout[:256])
         return json.loads(result.stdout)

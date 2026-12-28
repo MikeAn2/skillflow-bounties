@@ -1,16 +1,16 @@
 """Run real npm against generated packages on a temporary loopback registry."""
-from contextlib import redirect_stdout
 import hashlib
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from io import BytesIO, StringIO
 import json
-from pathlib import Path
 import shutil
 import sys
 import tarfile
 import tempfile
-from threading import Thread
 import unittest
+from contextlib import redirect_stdout
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO, StringIO
+from pathlib import Path
+from threading import Thread
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))

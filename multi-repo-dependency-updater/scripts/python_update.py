@@ -29,18 +29,19 @@ except ImportError:
 
 # Load the bundled file helpers even under python -I.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from update import fingerprint, replace_file  # noqa: E402
+from update import InvalidManifest, fingerprint, replace_file
 
 PIN = "requirements.txt"
 INPUTS = (PIN, "requirements.in", "pyproject.toml")
-OTHER_LOCKS = ("uv.lock", "poetry.lock", "pdm.lock", "pylock.toml", "Pipfile.lock")
+OTHER_LOCKS = ("uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock")
+PYLOCK = re.compile(r"pylock(?:\.[^.]+)?\.toml", re.IGNORECASE)
 STABLE = r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))+"
 EXACT = re.compile(rf"^\s*[\w.-]+(?:\[[^]]+\])?\s*==\s*({STABLE})\s*(?=;|$)", re.ASCII)
 
 
 def requirement(text):
     if not isinstance(text, str):
-        raise ValueError("Expected a requirement string")
+        raise InvalidManifest("Expected a requirement string")
     try:
         req = Requirement(text)
     except ValueError:
@@ -58,6 +59,12 @@ def active(req):
 
 
 def snapshot(root):
+    # PEP 751 allows separate deployment locks such as pylock.worker.toml.
+    # Recheck on apply as a new lock can invalidate an earlier plan.
+    with os.scandir(root) as entries:
+        for entry in entries:
+            if PYLOCK.fullmatch(entry.name):
+                raise ValueError(f"Use the native updater for {entry.name}")
     files = {}
     for name in (*INPUTS, *OTHER_LOCKS):
         path = root / name
@@ -97,7 +104,7 @@ def contracts(files):
     config = tomllib.loads(files["pyproject.toml"].decode("utf-8"))
     project = config.get("project", {})
     if not isinstance(project, dict) or not isinstance(project.get("dynamic", []), list):
-        raise ValueError("Invalid pyproject.toml project table")
+        raise InvalidManifest("Invalid pyproject.toml project table")
     if any(key in project.get("dynamic", []) for key in ("dependencies", "requires-python")):
         raise ValueError("Expected static project dependencies")
     requires = project.get("requires-python", "")
@@ -105,7 +112,7 @@ def contracts(files):
         raise ValueError(f"This interpreter does not satisfy requires-python {requires}")
     deps = project.get("dependencies", [])
     if not isinstance(deps, list):
-        raise ValueError("Expected a project.dependencies array")
+        raise InvalidManifest("Expected a project.dependencies array")
     for number, text in enumerate(deps):
         req = requirement(text)
         if active(req):

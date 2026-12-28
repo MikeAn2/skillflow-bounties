@@ -192,9 +192,11 @@ class PythonUpdates(unittest.TestCase):
                 raise PermissionError("test")
             original(path, content)
 
-        with patch.object(updater, "replace_file", side_effect=edit_then_fail):
-            with self.assertRaisesRegex(ValueError, "Manual recovery"):
-                updater.publish([(a, "1.9.1", {}), (b, "1.9.1", {})])
+        with (
+            patch.object(updater, "replace_file", side_effect=edit_then_fail),
+            self.assertRaisesRegex(ValueError, "Manual recovery"),
+        ):
+            updater.publish([(a, "1.9.1", {}), (b, "1.9.1", {})])
         self.assertEqual(self.pin.read_bytes(), b"# intervening change")
 
     def test_identical_inputs_share_resolution_but_not_approvals(self):
@@ -242,6 +244,43 @@ class PythonUpdates(unittest.TestCase):
         self.assertIsNone(result["highest_common"])
         self.assertEqual(result["projects"][0]["options"]["1.10.0"]["status"], "applied")
         self.assertEqual(updater.snapshot(self.second), old)
+
+    def test_new_named_lock_revokes_the_whole_approved_batch(self):
+        roots = [self.first, self.third]
+        flags = ("--candidate", "1.9.1")
+        rows = run(self.wheels, roots, *flags)["projects"]
+        approvals = [r["options"]["1.9.1"]["review_id"] for r in rows]
+        lock = self.third / "pylock.production.toml"
+        lock.write_bytes(b'lock-version = "1.0"\ncreated-by = "fixture"\npackages = []\n')
+        before = {f: f.read_bytes() for root in roots for f in root.iterdir()}
+        result = run(
+            self.wheels, roots, *flags, "--apply", approvals[0], "--apply", approvals[1], code=1
+        )
+        self.assertIn("No writes", result["apply_error"])
+        self.assertIn(lock.name, result["projects"][1]["reason"])
+        self.assertEqual({f: f.read_bytes() for root in roots for f in root.iterdir()}, before)
+
+    def test_default_and_named_locks_are_distinct_from_documentation(self):
+        (self.first / "pylock.notes.txt").touch()
+        self.assertEqual(set(updater.snapshot(self.first)), {"requirements.txt"})
+        for name in ("pylock.toml", "pylock.worker-2.toml", "pylock.服务.toml"):
+            lock = self.first / name
+            lock.touch()
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "native updater"):
+                updater.snapshot(self.first)
+            lock.unlink()
+
+    def test_interpreter_marker_selects_the_common_release(self):
+        (self.third / "pyproject.toml").write_text(
+            '[project]\nname = "cli"\nversion = "1.0"\n'
+            "dependencies = [\"trail-map<1.10 ; python_version < '3.12'\"]\n"
+        )
+        plan = run(
+            self.wheels, [self.first, self.third], "--candidate", "1.9.1", "--candidate", "1.10.0"
+        )
+        expected = "1.9.1" if sys.version_info < (3, 12) else "1.10.0"
+        self.assertEqual(plan["highest_common"], expected)
+        self.assertEqual(plan["projects"][0]["options"]["1.10.0"]["status"], "planned")
 
     def test_new_policy_during_write_stops_publication(self):
         project = updater.inspect(self.first, "trail-map")

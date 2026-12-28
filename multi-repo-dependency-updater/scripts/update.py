@@ -1,15 +1,14 @@
-#!/usr/bin/env python3
 """Plan a direct npm dependency change across independent project roots."""
 import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 from urllib.parse import urlsplit
 
 FILES = ("package.json", "package-lock.json")
@@ -19,6 +18,10 @@ PART = r"[a-z0-9][a-z0-9._-]*"
 VERSION = r"(?:0|[1-9][0-9]{0,14})"
 RELEASE = rf"{VERSION}\.{VERSION}\.{VERSION}"
 SPEC = re.compile(rf"([~^]?)({RELEASE})")
+
+
+class InvalidManifest(ValueError):
+    """A parsed project file does not have the expected structure."""
 
 
 def parse_target(text):
@@ -54,7 +57,7 @@ def unique(pairs):
 def decode(raw):
     obj = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     if not isinstance(obj, dict):
-        raise ValueError("Expected a JSON object")
+        raise InvalidManifest("Expected a JSON object")
     return obj
 
 
@@ -79,7 +82,7 @@ def check_source(package):
     for field in (*SECTIONS, "optionalDependencies", "peerDependencies"):
         deps = package.get(field, {})
         if not isinstance(deps, dict):
-            raise ValueError(f"Invalid {field}")
+            raise InvalidManifest(f"Invalid {field}")
         for spec in deps.values():
             if not isinstance(spec, str) or re.search(r"[:/\\]", spec):
                 raise ValueError("Non-registry or aliased dependency requires manual review")
@@ -117,7 +120,7 @@ def run_npm(directory, args, cache, online):
     if not online:
         flags.append("--offline")
     result = subprocess.run(
-        ["npm", *args, *flags], cwd=directory, env=env, timeout=120,
+        ["npm", *args, *flags], cwd=directory, env=env, timeout=120, check=False,
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
     )
     if result.returncode:
@@ -174,14 +177,17 @@ def fingerprint(root, before, after):
 
 
 def replace_file(path, data):
-    temp = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    staged = None
     try:
-        with temp:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+            staged = Path(temp.name)
             temp.write(data)
             os.fchmod(temp.fileno(), stat.S_IMODE(path.stat().st_mode))
-        os.replace(temp.name, path)
-    finally:
-        Path(temp.name).unlink(missing_ok=True)
+        os.replace(staged, path)
+    except BaseException:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+        raise
 
 
 def apply_pair(root, before, after):
