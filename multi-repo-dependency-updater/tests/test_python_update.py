@@ -220,6 +220,7 @@ class PythonUpdates(unittest.TestCase):
 
     def test_extras_and_conditional_transitives_survive_repin(self):
         self.pin.write_bytes(b'Trail-Map[gps]==1.8.0 ; python_version >= "3.11"\n')
+        wheel(self.wheels, "trail-map", "1.8.0", "leaf==3.0", extra="Provides-Extra: gps\n")
         wheel(self.wheels, "geo", "1.0")
         wheel(
             self.wheels,
@@ -233,6 +234,44 @@ class PythonUpdates(unittest.TestCase):
         changes = row["options"]["1.9.1"]["resolved_changes"]
         self.assertIn({"name": "geo", "from": None, "to": "1.0"}, changes)
         self.assertIn({"name": "leaf", "from": "3.0", "to": None}, changes)
+
+    def test_dropped_extra_blocks_only_the_affected_checkout(self):
+        self.pin.write_bytes(b"Trail_Map[Use_Gps]==1.8.0\n")
+        for version in ("1.8.0", "1.9.1"):
+            wheel(self.wheels, "trail-map", version, extra="Provides-Extra: use-gps\n")
+        other = self.base / "plain"
+        other.mkdir()
+        (other / updater.PIN).write_bytes(b"trail-map==1.8.0\n")
+        plan = run(
+            self.wheels, [self.first, other], "--candidate", "1.9.1", "--candidate", "1.10.0"
+        )
+        self.assertEqual(plan["highest_common"], "1.9.1")
+        gps, plain = [row["options"]["1.10.0"] for row in plan["projects"]]
+        self.assertEqual(gps["status"], "blocked")
+        self.assertIn("use-gps", gps["reason"])
+        self.assertNotIn("review_id", gps)
+        self.assertEqual(plain["status"], "planned")
+
+    def test_extra_required_by_active_source_survives_other_constraints(self):
+        (self.first / "requirements.in").write_text(
+            'trail-map[opt]>=1.8\ntrail-map[old] ; python_version < "3"\n'
+        )
+        (self.first / "pyproject.toml").write_text('[project]\ndependencies = ["trail-map[gps]"]\n')
+        wheel(self.wheels, "trail-map", "1.8.0", extra="Provides-Extra: gps\nProvides-Extra: opt\n")
+        wheel(self.wheels, "trail-map", "1.9.1", extra="Provides-Extra: opt\n")
+        plan = run(self.wheels, [self.first], "--candidate", "1.9.1", code=1)
+        option = plan["projects"][0]["options"]["1.9.1"]
+        self.assertEqual(option["status"], "blocked")
+        self.assertIn("gps", option["reason"])
+        self.assertNotIn("old", option["reason"])
+
+    def test_missing_baseline_extra_does_not_report_unchanged(self):
+        self.pin.write_bytes(b"trail-map[gps]==1.8.0\n")
+        plan = run(self.wheels, [self.first], "--candidate", "1.8.0", code=1)
+        self.assertIsNone(plan["highest_common"])
+        row = plan["projects"][0]
+        self.assertEqual(row["status"], "blocked")
+        self.assertIn("gps", row["reason"])
 
     def test_explicit_partial_apply_with_blocked_peer(self):
         flags = ("--candidate", "1.10.0")

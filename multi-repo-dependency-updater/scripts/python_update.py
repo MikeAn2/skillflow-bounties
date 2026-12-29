@@ -255,7 +255,16 @@ def pip_graph(wheels, requirements):
     try:
         for item in report["install"]:
             meta = item["metadata"]
-            graph[canonicalize_name(meta["name"])] = {
+            # pip may exit successfully after warning that a requested extra is absent.
+            name = canonicalize_name(meta["name"])
+            requested = {canonicalize_name(x) for x in item.get("requested_extras", [])}
+            provided = {canonicalize_name(x) for x in meta.get("provides_extra", [])}
+            missing = sorted(requested - provided)
+            if missing:
+                raise ValueError(
+                    f"{name} {meta['version']} lacks requested extras: {', '.join(missing)}"
+                )
+            graph[name] = {
                 "version": meta["version"],
                 "sha256": item["download_info"]["archive_info"]["hashes"]["sha256"],
             }
