@@ -71,6 +71,16 @@ def read_pair(root):
     return tuple(pair)
 
 
+def project_pair(root):
+    # npm gives shrinkwrap precedence over package-lock.json. Recheck the
+    # project context after staging and between the two file replacements.
+    if any(os.path.lexists(root / path) for path in (
+        ".npmrc", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"
+    )):
+        raise ValueError("Custom npm settings or another lockfile require manual review")
+    return read_pair(root)
+
+
 def check_source(package):
     # A staging directory must not resolve local paths or run Git fetches.
     if package.get("link"):
@@ -191,27 +201,24 @@ def replace_file(path, data):
 
 
 def apply_pair(root, before, after):
-    if read_pair(root) != before:
+    if project_pair(root) != before:
         raise ValueError("Files changed during resolution. Run a fresh plan")
     replace_file(root / FILES[0], after[0])
     try:
-        if read_pair(root) != (after[0], before[1]):
+        if project_pair(root) != (after[0], before[1]):
             raise ValueError("Files changed while applying the update")
         replace_file(root / FILES[1], after[1])
     except BaseException:
         # Restore only a first write we can still identify as ours.
-        if (root / FILES[0]).read_bytes() == after[0]:
-            replace_file(root / FILES[0], before[0])
+        manifest = root / FILES[0]
+        if stat.S_ISREG(manifest.lstat().st_mode) and manifest.read_bytes() == after[0]:
+            replace_file(manifest, before[0])
         raise
 
 
 def inspect_project(root, args, approvals):
     name, target = args.target
-    if any(os.path.lexists(root / path) for path in (
-        ".npmrc", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"
-    )):
-        raise ValueError("Custom npm settings or another lockfile require manual review")
-    before = read_pair(root)
+    before = project_pair(root)
     manifest = decode(before[0])
     packages = validate(manifest, decode(before[1]))
     sections = [key for key in SECTIONS if name in manifest.get(key, {})]

@@ -92,6 +92,59 @@ class UpdateTests(unittest.TestCase):
         self.assertNotEqual(proposal[0]["review_id"], review)
         self.assertEqual(update.read_pair(self.root), current)
 
+    def test_new_shrinkwrap_during_resolution_blocks_both_writes(self):
+        before = update.read_pair(self.root)
+        receipt = self.invoke(self.root)[0]["review_id"]
+        shrinkwrap = self.root / "npm-shrinkwrap.json"
+
+        def finish(work, args, cache, online):
+            self.fake_npm(work, args, cache, online)
+            if args[0] == "ci":
+                shrinkwrap.write_bytes(before[1])
+
+        self.npm.side_effect = finish
+        with patch.object(update, "replace_file") as replace:
+            row, = self.invoke(self.root, args=["--apply", receipt], code=1)
+        replace.assert_not_called()
+        self.assertEqual(row["status"], "blocked")
+        self.assertEqual(update.read_pair(self.root), before)
+        self.assertEqual(shrinkwrap.read_bytes(), before[1])
+
+    def test_new_npmrc_between_writes_restores_manifest(self):
+        before = update.read_pair(self.root)
+        config = self.root / ".npmrc"
+        replace = update.replace_file
+
+        def publish(path, data):
+            replace(path, data)
+            if path.name == "package.json" and data != before[0]:
+                config.write_text("save-exact=true\n")
+
+        writer = patch.object(update, "replace_file", side_effect=publish)
+        with writer, self.assertRaisesRegex(ValueError, "manual review"):
+            update.apply_pair(self.root, before, (b"new", b"lock"))
+        self.assertEqual(update.read_pair(self.root), before)
+        self.assertEqual(config.read_text(), "save-exact=true\n")
+
+    def test_rollback_keeps_a_replacement_symlink_with_matching_bytes(self):
+        before = update.read_pair(self.root)
+        manifest = self.root / "package.json"
+        moved = self.base / "moved.json"
+        replace = update.replace_file
+
+        def publish(path, data):
+            replace(path, data)
+            if path == manifest and data != before[0]:
+                manifest.rename(moved)
+                manifest.symlink_to(moved)
+
+        writer = patch.object(update, "replace_file", side_effect=publish)
+        with writer, self.assertRaises(ValueError):
+            update.apply_pair(self.root, before, (b"new", b"lock"))
+        self.assertTrue(manifest.is_symlink())
+        self.assertEqual(moved.read_bytes(), b"new")
+        self.assertEqual((self.root / "package-lock.json").read_bytes(), before[1])
+
     def test_failed_second_replace_restores_first(self):
         original = update.read_pair(self.root)
         receipt = self.invoke(self.root)[0]["review_id"]
